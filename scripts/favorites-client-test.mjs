@@ -67,7 +67,7 @@ const SCHED_METHODS = ['_favSchedKick', '_favDayTick', '_favSchedRun'];
 const FAV_METHODS = ['_favIdOf', '_favWorkSig', '_favIsSync', '_favFind', 'favHasUpdate', 'favBadgeText', 'favSubText', '_favEpCountOf', '_favBuildItem',
     '_favLocalAdd', '_favMergeStatus', '_favLocalLoad', '_favLocalSave', '_favCacheLoad', '_favCacheSave', '_favBoot', 'loadFavorites', '_favLocalStatus',
     'toggleFavorite', 'removeFavorite', '_favOnPlay', '_favMarkSeen', '_b64uToU8', '_pushSameKey', '_pushErrText',
-    'onFavPopRowScroll', '_favRetryBoot', '_favMigrateLocal', '_favRefreshMaybe', 'initHistorySync', '_syncConfigFetch',
+    'onFavPopRowScroll', '_rowArrowsSoon', '_homeDone', '_favRetryBoot', '_favMigrateLocal', '_favRefreshMaybe', 'initHistorySync', '_syncConfigFetch',
     '_pushSupport', '_swReady', '_pushPost', '_pushKey', '_pushOwnerTag', '_pushOwnedByMe', '_pushStartupSync', '_pushRefreshState', 'pushSubscribe',
     'fetchPopular', '_popularPosters', 'confirmLogout',
     // 🔔 推送默认打开 + 软提示
@@ -106,6 +106,9 @@ function makeVm(opts) {
         currentGroup: null, currentSource: null, episodeList: [], imageMap: {}, watchHistory: [], _liveActive: false,
         pushEnabled: !!opts.push, isNativeApp: false, pushSubscribed: false, pushBusy: false, pushMsg: '',
         pushAsk: { show: false, kind: '', msg: '' }, isTVMode: false, frameShare: { show: false }, showRequestModal: false, showSettingsModal: false,
+        // 📚 片单挂在收藏启动 / popstate 上的两个钩子:这里只测收藏,片单另有 scripts/playlists-test.mjs
+        _plBoot() { }, _plOnPop() { return false; }, _plRefreshMaybe() { }, plPage: { open: false },
+        _slOnPop() { return false; },   // 🎞️「短剧」分类页的 popstate 钩子(这里没开分类页)
         showInfoModal: false, showSharePanel: false, showOfflinePanel: false, userBanned: false, previewLocked: false,
         _favBooted: opts.booted !== false,
         showMiniToast: m => toasts.push(m),
@@ -330,7 +333,7 @@ console.log('② 推送辅助');
 console.log('③ sw.js');
 {
     const src = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-    ok(/const CACHE_VERSION = 'v42'/.test(src), 'CACHE_VERSION v42');
+    { const v = /const CACHE_VERSION = 'v(\d+)'/.exec(src); ok(v && +v[1] >= 44, 'CACHE_VERSION ≥ v44(现在 ' + (v && v[1]) + ')'); }
     const handlers = {};
     const shown = [];
     const wins = [];
@@ -988,7 +991,7 @@ await T(async () => {
     const tq = new Map();
     let captured = null;
     const ctxObj = {
-        Vue: { createApp(o) { captured = o; return { mount() { return {}; }, use() { return this; }, config: {} }; } },
+        Vue: { createApp(o) { captured = o; return { mount() { return {}; }, use() { return this; }, component() { return this; }, config: {} }; } },
         console: { log() { }, warn() { }, error() { }, info() { } },
         setTimeout: (f) => { const id = ++tid; tq.set(id, f); return id; }, clearTimeout: (id) => { tq.delete(id); }, setInterval: () => 0, clearInterval() { },
         requestAnimationFrame: () => 0, Promise, JSON, Math, Date, Object, Array, String, Number, Boolean, RegExp, Map, Set, WeakMap, WeakSet, Symbol, Error, TypeError,
@@ -1010,7 +1013,7 @@ await T(async () => {
             showDetail: false, currentGroup: null, currentSource: null, episodeList: [], currentUrl: '', previewLocked: false, deepLinkLoading: false,
             isTestingSources: false, deepLinkSourceCount: 0, offlineList: [], groupedList: [], introBtn: { show: false }, _liveOpenSeq: 0,
             watchHistory: [], searched: false, keyword: '', rawList: [], loading: false, isTVMode: false, refreshingEpisodes: false, showOfflinePanel: false,
-            liveChannelId: null, liveTesting: false, _liveActive: false, browse: { open: false },
+            liveChannelId: null, liveTesting: false, _liveActive: false, browse: { open: false }, plPage: { open: false },
             $nextTick(f) { if (f) f(); return Promise.resolve(); },
             handleImgError() { }, _introRenderBtn() { }, _openOfflineContext() { }, releaseWakeLock() { }, syncShareUrl() { },
         };
