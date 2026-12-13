@@ -228,6 +228,7 @@ node server.js                       # 或 pm2 start server.js --name donggua-tv
 | `SHORTS_DISABLE` | — | 关闭刷短剧和短剧分类 |
 | `SHORTS_SITES` | 自动 | 短剧用哪些站，填站点 key。默认自动识别有短剧分类的站 |
 | `SHORTS_SITES_FILE` | `./shorts-sites.json` | 只给短剧用的站（格式同 db.json），不进普通搜索 |
+| `HOT_PLAYLISTS_DISABLE` | — | 关闭热门片单（首页板块、片单广场、投稿） |
 
 **AI**（Cloudflare Workers AI）
 
@@ -509,6 +510,13 @@ DPlayer + hls.js（打过补丁，修正 Chrome 长时间播放后声音变低�
 - 可设公开，分享链接 `/?list=<id>`；设回私密后链接立即失效。
 - 每人 50 个片单、每个 500 部。独立用户存账号，其他人存本机。
 
+**热门片单**（首页「我的片单」下面）
+- 站长整理的主题片单 + 网友投稿、站长审核过的片单；按主题标签筛，「全部」进片单广场（站长推荐 / 最新 / 最多人看）。
+- 自带 70 来个片单：豆瓣（按地区 × 类型，如国产喜剧电影、国产情景喜剧、古装剧、综艺）、TMDB（欧美主题和系列电影）、Bangumi（动画排行），整理好存在代码里（`scripts/hot-playlists-seed.mjs` 重新生成）；B站国创 / 番剧 / 纪录片热播榜和 Bangumi 本季新番每天自动更新。
+- 只显示站内片库对得上的片子；海报走 TMDB。片单链接同样是 `/?list=<id>`。
+- 同步账号能把自己的片单投稿过来，后台「片单」页审核（通过 / 驳回写原因 / 下架 / 排序），也能贴豆瓣豆列链接或直接粘贴片名导入。
+- 首页板块、用户投稿各有一个后台开关；需要 SQLite，`HOT_PLAYLISTS_DISABLE=1` 整个关掉。
+
 **推送通知**
 - 收藏更新、求片有结果时推送，点开直接到那一集。
 - 这台设备允许过通知就自动开；否则第一次点 ♥ 或求片后问一次。
@@ -670,7 +678,7 @@ cp /opt/dongguaTV/db.json /root/backup/
 | 线路与搜索 | `source-list-test`、`site-profiles-test`、`src-len-test`、`title-index-test`、`kazumi-test` |
 | 播放器 | `hole-skip-test`、`seek-preview-test`、`watch-meter-test`、`check-hls-lc-patch`（升级 hls.js 必跑） |
 | 片头片尾 | `intro-refine-test`、`intro-mark-migrate-test` |
-| 弹幕 | `danmaku-match-test`、`danmaku-cache-test`、`danmaku-sync-test`、`danmaku-offset-test`、`danmaku-auto-test`、`danmaku-load-test`、`danmaku-flash-test` |
+| 弹幕 | `danmaku-match-test`、`danmaku-cache-test`、`danmaku-sync-test`、`danmaku-offset-test`、`danmaku-auto-test`、`danmaku-load-test`、`danmaku-flash-test`、`danmaku-pick-test` |
 | 账号与同步 | `history-sync-test`、`qr-login-test`、`share-trial-test`、`user-stats-test` |
 | 收藏与推送 | `favorites-test`、`favorites-client-test`、`push-test`、`frame-share-test` |
 | 新功能 | `shorts-feed-test`、`playlists-test`、`comments-test`、`calendar-test`、`catalog-test`、`voice-test`、`ai-models-test` |

@@ -167,6 +167,9 @@
     var V2B_CHECK_INTERVAL = 5 * DAY, YEAR = 365 * DAY;
     function token() { return lsRaw(K_HASH) || ''; }
     api.token = token;
+    // 搜索、片头标记、测速、直播这些接口带上令牌(网址参数),配了访问密码时服务器按它判;没登录 = ''
+    function tq(sep) { var t = token(); return t ? (sep || '&') + 'token=' + enc(t) : ''; }
+    api.tq = tq;
     function isV2b() { return lsRaw(K_TYPE) === 'v2board'; }
     api.userLabel = function () { return token() && isV2b() ? (lsRaw(K_EMAIL) || '') : ''; };
     function clearAuthState() {
@@ -1332,6 +1335,19 @@
             return s;
         }
         function same(a, b) { return key(a) === key(b); }
+        // 搜索结果卡片的名次档:0 = 片名就是搜的词(写法不同也算,见 key)、1 = 搜的词后面只多了季数 / 续集号 / 年份 / 版本(第二季、2、(2023)、沪语版、剧场版)、
+        //   2 = 其他(片名里带着这个词的别的片、按演员 / 拼音 / 打错字搜出来的)。同一档里照旧按线路多少排。words = 搜的词(原词 + 纠错后的词)
+        var TAIL = /^(第[0-9]+[季部辑]|[0-9]{1,2}|\((19|20)[0-9]{2}\)|[一-龥]{1,3}版|特别篇|国语|粤语|普通话)$/;
+        function rank(name, words) {
+            var k = key(name), best = 2, i, q;
+            for (i = 0; words && i < words.length; i++) {
+                q = words[i] ? key(words[i]) : '';
+                if (!q) continue;
+                if (k === q) return 0;
+                if (k.length > q.length && k.indexOf(q) === 0 && TAIL.test(k.slice(q.length))) best = 1;
+            }
+            return best;
+        }
         function dirty(n) {
             if (n.replace(ZW, '') !== n || /^\s|\s$/.test(n)) return 2;
             return /[一-龥]\s|\s[一-龥]/.test(n) ? 1 : 0;
@@ -1443,7 +1459,7 @@
             var keep = g ? g.items : sm.filter(function (it) { return String(it.vod_name || '').trim() === String(name || '').trim(); });
             return list.filter(function (it) { return keep.indexOf(it) >= 0 || other.indexOf(it) >= 0; });
         }
-        return { key: key, same: same, groups: groups, pick: pick };
+        return { key: key, same: same, rank: rank, groups: groups, pick: pick };
     })();
     // </dg-title-core>
     P.DgTitle = DgTitle;
@@ -1599,7 +1615,8 @@
 
     function isDefaultPic(url) { var u = str(url); return !u || u.indexOf('mac_default') >= 0 || u.indexOf('nopic') >= 0; }
     // 移植 groupedList(不含 Kazumi 片名吸附 _kzSnapGroups:要 kz-titlematch.js,电视版没加载)→ [{ name, pic, _work, _workSig, _workLabel, sources }]
-    function groupList(rawList) {
+    //   words(可不传)= 搜的词(原词 + 纠错后的词):片名就是它的排最前 → 只多了季数 / 版本的 → 其他,同一档里线路多的在前(网页版同一套,见 DgTitle.rank)
+    function groupList(rawList, words) {
         var out = [];
         // 写法不同的同一部(第1季 / 第一季、带空格、零宽字符)合成一张卡,见 DgTitle
         DgTitle.groups(rawList).forEach(function (g) {
@@ -1615,7 +1632,8 @@
                 });
             });
         });
-        return ssort(out, function (a, b) { return b.sources.length - a.sources.length; });
+        TV.each(out, function (g) { g._rk = DgTitle.rank(g.name, words); });
+        return ssort(out, function (a, b) { return (a._rk - b._rk) || (b.sources.length - a.sources.length); });
     }
     P.groupList = groupList;
 
@@ -1680,17 +1698,18 @@
     }
     var curSearch = null;
     // 搜线路:SSE 流式(先到的站先回调 onPartial,最多 600ms 一次),done 时 resolve;EventSource 没有 / 一开始就断 → 普通 GET。25s 兜底
+    //   opt.fix:用户自己搜的词 → 服务器片库里对不上时按最像的那部一起搜(打错字),opt.onFix({ from, to }) 告诉页面
     api.searchWorks = function (word, onPartial, opt) {
         opt = opt || {};
         word = str(word).trim();
         if (curSearch) curSearch.stop();
         if (!word) return Promise.resolve([]);
         return new Promise(function (resolve, reject) {
-            var raw = [], es = null, done = false, got = false, byKey = {}, lastP = 0, pT = 0, hardT = 0;
+            var raw = [], es = null, done = false, got = false, byKey = {}, lastP = 0, pT = 0, hardT = 0, fixTo = '';
             var me = { stop: function () { finish(); } };
             curSearch = me;
             function works() {
-                var ws = mergeWorks(groupList(raw), byKey);
+                var ws = mergeWorks(groupList(raw, [word, fixTo]), byKey);
                 byKey = {};
                 TV.each(ws, function (w) { byKey[w.key] = w; });
                 return ws;
@@ -1719,17 +1738,21 @@
             }
             function plain() {
                 if (done) return;
-                TV.http('/api/search?wd=' + enc(word), { timeout: 20000 }).then(function (d) {
+                TV.http('/api/search?wd=' + enc(word) + tq(), { timeout: 20000 }).then(function (d) {
                     add((d && d.list) || []);
                     finish();
                 }, function (e) { finish(e); });
             }
             hardT = setTimeout(function () { finish(); }, opt.timeout || 25000);
-            var url = '/api/search?wd=' + enc(word) + '&stream=true' + (opt.original && opt.original !== word ? '&original=' + enc(opt.original) : '');
+            var url = '/api/search?wd=' + enc(word) + '&stream=true' + (opt.original && opt.original !== word ? '&original=' + enc(opt.original) : '') + (opt.fix ? '&fix=1' : '') + tq();
             if (!window.EventSource) { plain(); return; }
             try { es = new EventSource(url); } catch (e) { es = null; plain(); return; }
             es.onmessage = function (e) { try { add(JSON.parse(e.data)); } catch (x) { } };
             es.addEventListener('done', function () { finish(); });
+            es.addEventListener('fix', function (e) {
+                if (done) return;
+                try { var f = JSON.parse(e.data); if (f && f.to) { fixTo = str(f.to); if (opt.onFix) opt.onFix({ from: str(f.from || word), to: fixTo }); } } catch (x) { }
+            });
             es.onerror = function () {
                 if (done) return;
                 try { es.close(); } catch (x) { }
@@ -2007,7 +2030,7 @@
         var S = segShared;
         if (S && (S.loading || now() - (S.at || 0) < 600000)) return;
         segShared = { at: (S && S.at) || 0, sites: (S && S.sites) || {}, loading: true };
-        TV.http('/api/seg-speed', { noAuth: true, timeout: 6000 }).then(function (j) {
+        TV.http('/api/seg-speed' + tq('?'), { noAuth: true, timeout: 6000 }).then(function (j) {
             segShared = (j && j.sites && typeof j.sites === 'object') ? { at: now(), sites: j.sites, loading: false } : { at: now(), sites: {}, loading: false };
         }, function () { segShared = { at: now(), sites: {}, loading: false }; });
     }
@@ -2022,7 +2045,7 @@
         segRepT = setTimeout(function () {
             segRepT = 0;
             var items = segRepQ.splice(0, segRepQ.length);
-            if (items.length) postJ('/api/seg-speed/report', { items: items }, 10000).then(null, function () { });
+            if (items.length) postJ('/api/seg-speed/report', { items: items, token: token() }, 10000).then(null, function () { });
         }, 8000);
     }
     //   src:'probe' / 'play' = 本机实测(交给服务器汇总);不给 = 卡顿换线时硬标的「慢」(不交)
@@ -2993,8 +3016,9 @@
         var CK = 'donggua_live_cache', TTL = 2 * 3600 * 1000;
         var c = lsJSON(CK, null);
         if (c && isArr(c.channels) && c.channels.length && now() - (c.at || 0) < TTL) return Promise.resolve(liveShape(c));
-        return TV.http('/api/live/channels', { timeout: 15000 }).then(function (d) {
+        return TV.http('/api/live/channels' + tq('?'), { timeout: 15000 }).then(function (d) {
             if (d && d.enabled === false) return { enabled: false, groups: [], channels: [] };
+            if (d && d.needLogin) return { enabled: true, needLogin: true, groups: [], channels: [] };
             if (d && isArr(d.channels) && d.channels.length) {
                 var v = { at: now(), channels: d.channels, groups: isArr(d.groups) ? d.groups : [], langs: isArr(d.langs) ? d.langs : [] };
                 lsSet(CK, v);
